@@ -22,6 +22,7 @@ from runner import (
     load_history,
     save_run,
 )
+import health
 
 
 # ── First-boot: install Playwright Chromium if missing ────────────────────────
@@ -519,6 +520,63 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# ── Data health ───────────────────────────────────────────────────────────────
+# Reads every SSP's sheet and flags syncs that have stopped (newest date too old)
+# or left holes (missing days). Based on the sheets themselves, so it still works
+# after a reboot wipes the run history. Cached for 10 minutes; cleared after a run.
+
+@st.cache_data(ttl=600, show_spinner="Checking sheet health…")
+def _load_health() -> list[dict]:
+    return health.check_all(SSPS)
+
+
+try:
+    _health = _load_health()
+    _health_err = None
+except Exception as _e:
+    _health, _health_err = [], str(_e)
+
+# One entry per runner row; an SSP with two sheets (Equativ) takes the worse one.
+_RANK = {"ok": 0, "gaps": 1, "stale": 2, "error": 2}
+health_by_ssp: dict[str, list[dict]] = {}
+for _h in _health:
+    health_by_ssp.setdefault(_h["name"].split(" (")[0], []).append(_h)
+
+
+def _health_badge(name: str) -> str:
+    items = health_by_ssp.get(name)
+    if not items:
+        return "<span style='color:var(--matrix-dim); font-family:Courier New,monospace;'>Idle</span>"
+    worst = max(items, key=lambda h: _RANK.get(h["status"], 2))
+    newest = worst.get("newest") or "—"
+    if worst["status"] == "ok":
+        return (f"<span style='color:var(--matrix-dim); font-family:Courier New,monospace;'>"
+                f"● Healthy · data to {newest}</span>")
+    if worst["status"] == "gaps":
+        return (f"<span style='color:var(--matrix-warn); font-family:Courier New,monospace;'>"
+                f"▲ Missing days · data to {newest}</span>")
+    return (f"<span style='color:var(--matrix-fail); font-family:Courier New,monospace;'>"
+            f"✗ {'Stale ' + str(worst['age_days']) + 'd' if worst.get('age_days') is not None else 'Check failed'}"
+            f" · data to {newest}</span>")
+
+
+_problems = [h for h in _health if h["status"] != "ok"]
+if _health_err:
+    st.caption(f"Sheet health check unavailable: {_health_err[:150]}")
+elif _problems:
+    _stale = sum(1 for h in _problems if h["status"] in ("stale", "error"))
+    _gaps = len(_problems) - _stale
+    _parts = ([f"{_stale} not updating"] if _stale else []) + ([f"{_gaps} with missing days"] if _gaps else [])
+    st.error(f"⚠ {len(_problems)} sheet(s) need attention: {', '.join(_parts)}.")
+    with st.expander("Show sheet health details", expanded=False):
+        for h in sorted(_problems, key=lambda h: -_RANK.get(h["status"], 2)):
+            st.markdown(f"**{h['name']}**: {h['message']}")
+        st.caption(f"Missing days are checked over the last {health.LOOKBACK_DAYS} days. "
+                   "Days older than an SSP's pull window (often 30 days) won't refill "
+                   "on their own and need a manual export.")
+else:
+    st.success("✓ All sheets are up to date with no missing days.")
+
 # ── Run controls ──────────────────────────────────────────────────────────────
 
 col_run, _ = st.columns([1.4, 2.6])
@@ -546,10 +604,7 @@ for name, _ in SSPS:
         "status": cols[2].empty(),
         "time":   cols[3].empty(),
     }
-    status_placeholders[name]["status"].markdown(
-        "<span style='color:var(--matrix-dim); font-family:Courier New,monospace;'>Idle</span>",
-        unsafe_allow_html=True,
-    )
+    status_placeholders[name]["status"].markdown(_health_badge(name), unsafe_allow_html=True)
     status_placeholders[name]["time"].markdown("")
 
 summary_placeholder = st.empty()
@@ -611,8 +666,23 @@ if ssps_to_run:
         results.append(result)
 
         if result["ok"]:
+            # A run can succeed yet leave holes older than its pull window, so
+            # re-check this SSP's sheet(s) right away and say so on the row.
+            _note = ""
+            try:
+                from googleapiclient.discovery import build as _build
+                _svc = _build("sheets", "v4", credentials=health._credentials(), cache_discovery=False)
+                _hs = [health.check_sheet(_svc, lbl, sid) for lbl, sid in health.sheets_for(name, folder)]
+                _bad = [h for h in _hs if h["status"] != "ok"]
+                if _bad:
+                    _note = (" <span style='color:var(--matrix-warn); font-size:0.78em;'>▲ "
+                             + "; ".join(h["message"] for h in _bad)[:90] + "</span>")
+                    result["output"] += "\n\nSHEET HEALTH WARNING:\n" + "\n".join(
+                        f"  {h['name']}: {h['message']}" for h in _bad)
+            except Exception:
+                pass
             status_placeholders[name]["status"].markdown(
-                "<span class='mx-breach'>● Success</span>",
+                "<span class='mx-breach'>● Success</span>" + _note,
                 unsafe_allow_html=True,
             )
         else:
@@ -629,6 +699,7 @@ if ssps_to_run:
         )
 
     save_run(results)
+    _load_health.clear()   # sheets just changed; re-check on the next page load
     ok = sum(1 for r in results if r["ok"])
     total = len(results)
     if ok == total:
