@@ -196,7 +196,16 @@ def check_all(ssps: list[tuple[str, Path]], today: date | None = None) -> list[d
                             "newest": None, "age_days": None, "missing": [], "rows": 0})
         jobs.extend(targets)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        results.extend(pool.map(_one, jobs))   # map keeps runner order
+        checked = list(pool.map(_one, jobs))   # map keeps runner order
+    # A read can still fail transiently under parallel load (timeouts, quota
+    # bursts on Streamlit Cloud). Retry each failed sheet once, sequentially,
+    # before reporting "Check failed".
+    if any(r["status"] == "error" for r in checked):
+        svc = build("sheets", "v4", credentials=creds, cache_discovery=False)
+        for i, (job, r) in enumerate(zip(jobs, checked)):
+            if r["status"] == "error":
+                checked[i] = check_sheet(svc, *job, today)
+    results.extend(checked)
     return results
 
 
