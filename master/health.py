@@ -46,6 +46,14 @@ GAPS_EXPECTED = {
 # Gaps are ignored; staleness is still checked at the normal threshold.
 ZERO_DAYS_OMITTED = {"Yandex", "RichAudience"}
 
+# SSPs that are live but not monetizing, so the sheet legitimately stops
+# growing. Staleness is reported as informational instead of a failure.
+# Remove an entry once the SSP starts earning again.
+IDLE = {
+    # API verified 2026-12-08: ~300k requests/day, 0 impressions since 2026-10-24.
+    "Epsilon-S2S HB": "no impressions since 2026-10-24 (API checked 2026-12-08)",
+}
+
 # Spreadsheet IDs are read straight from each SSP's main.py defaults, so a new SSP
 # is picked up automatically. Matches SPREADSHEET_ID, SERVER_SPREADSHEET_ID, etc.
 _ID_RE = re.compile(r'^\s*([A-Z_]*SPREADSHEET_ID)\s*=.*?"(1[A-Za-z0-9_-]{40,})"', re.M)
@@ -132,6 +140,10 @@ def check_sheet(service, label: str, sid: str, today: date | None = None) -> dic
     quiet = base in GAPS_EXPECTED or label in GAPS_EXPECTED
     stale_after = STALE_AFTER_DAYS_QUIET if quiet else STALE_AFTER_DAYS
     problems = []
+    idle = IDLE.get(base) or IDLE.get(label)
+    if res["age_days"] > stale_after and idle:
+        res["message"] = f"idle: {idle}"
+        return res
     if res["age_days"] > stale_after:
         problems.append(f"no data for {res['age_days']} days (newest {newest}); the sync is probably failing")
     if missing and not quiet and base not in ZERO_DAYS_OMITTED:

@@ -392,6 +392,10 @@ def upsert_to_sheet(df: pd.DataFrame, creds) -> None:
 
 
     current_month = datetime.now().strftime("%Y-%m")
+    # Only drop current-month rows that the fresh export actually covers. If a
+    # day is absent from the export (e.g. Looker skipped it), keep the old row
+    # instead of silently deleting it (this is how 2026-11-01 went missing).
+    fresh_dates = {r[1] for r in rows}
 
 
     preserved = []
@@ -406,7 +410,8 @@ def upsert_to_sheet(df: pd.DataFrame, creds) -> None:
             continue
 
 
-        if len(_r) >= 2 and str(_r[1]).strip().startswith(current_month):
+        if (len(_r) >= 2 and str(_r[1]).strip().startswith(current_month)
+                and str(_r[1]).strip() in fresh_dates):
 
 
             continue  # current-month row → will be replaced by fresh data
