@@ -38,6 +38,7 @@ STALE_AFTER_DAYS_QUIET = 14
 GAPS_EXPECTED = {
     "Epsilon-S2S HB", "Meetscale-S2S", "Eskimi-S2S", "TrustedStack-S2S HB",
     "Nexxen-S2S HB", "InMobi-S2S HB",
+    "Equativ (Server)",   # PrebidServer earns cents/day; true zero days happen (e.g. 2026-11-17)
 }
 
 # Spreadsheet IDs are read straight from each SSP's main.py defaults, so a new SSP
@@ -122,7 +123,7 @@ def check_sheet(service, label: str, sid: str, today: date | None = None) -> dic
     res["missing"] = missing
 
     base = label.split(" (")[0]
-    quiet = base in GAPS_EXPECTED
+    quiet = base in GAPS_EXPECTED or label in GAPS_EXPECTED
     stale_after = STALE_AFTER_DAYS_QUIET if quiet else STALE_AFTER_DAYS
     problems = []
     if res["age_days"] > stale_after:
