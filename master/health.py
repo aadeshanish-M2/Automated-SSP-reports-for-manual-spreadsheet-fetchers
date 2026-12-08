@@ -41,6 +41,11 @@ GAPS_EXPECTED = {
     "Equativ (Server)",   # PrebidServer earns cents/day; true zero days happen (e.g. 2026-11-17)
 }
 
+# SSPs whose API omits zero-activity days entirely, so a "missing" day is a day
+# with no traffic, not a sync gap (verified against the APIs on 2026-12-08).
+# Gaps are ignored; staleness is still checked at the normal threshold.
+ZERO_DAYS_OMITTED = {"Yandex", "RichAudience"}
+
 # Spreadsheet IDs are read straight from each SSP's main.py defaults, so a new SSP
 # is picked up automatically. Matches SPREADSHEET_ID, SERVER_SPREADSHEET_ID, etc.
 _ID_RE = re.compile(r'^\s*([A-Z_]*SPREADSHEET_ID)\s*=.*?"(1[A-Za-z0-9_-]{40,})"', re.M)
@@ -129,13 +134,15 @@ def check_sheet(service, label: str, sid: str, today: date | None = None) -> dic
     problems = []
     if res["age_days"] > stale_after:
         problems.append(f"no data for {res['age_days']} days (newest {newest}); the sync is probably failing")
-    if missing and not quiet:
+    if missing and not quiet and base not in ZERO_DAYS_OMITTED:
         problems.append(f"{len(missing)} missing day(s) in the last {LOOKBACK_DAYS}: {_compact(missing)}")
     if problems:
         res.update(status="stale" if res["age_days"] > stale_after else "gaps",
                    message="; ".join(problems))
     elif missing:
-        res["message"] = f"{len(missing)} quiet day(s) (expected for a ramping SSP)"
+        why = ("no-traffic days; this API omits them" if base in ZERO_DAYS_OMITTED
+               else "expected for a ramping SSP")
+        res["message"] = f"{len(missing)} quiet day(s) ({why})"
     return res
 
 

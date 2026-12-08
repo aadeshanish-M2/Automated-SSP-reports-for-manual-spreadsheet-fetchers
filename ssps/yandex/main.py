@@ -14,7 +14,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -32,7 +32,12 @@ SHEET_NAME     = "Sheet1"
 SCOPES         = ["https://www.googleapis.com/auth/spreadsheets"]
 
 API_URL        = "https://partner.yandex.ru/api/statistics2/get.json"
-DATE_PERIOD    = "7days"          # max window Yandex now allows: 30days/14days → 400
+DATE_PERIOD    = "7days"          # preset fallback only; presets above 7days → 400
+# A CUSTOM range (period=<start>&period=<end>) is NOT capped like the presets
+# (verified 2026-12-08: a 37-day custom range works). Pulling 30 days means a
+# week or more without a run no longer loses days. Note: Yandex omits days with
+# no activity, so gaps in the sheet can be genuine zero days.
+LOOKBACK_DAYS  = int(os.environ.get("YANDEX_LOOKBACK_DAYS") or 30)
                                   # "[A very long period]" (new cap as of Oct 2026);
                                   # only today/yesterday/7days/lastweek are accepted.
                                   # Daily runs + preserve-all (see write_sheet) let the
@@ -164,12 +169,13 @@ def load_service_account():
 # ── Step 1 — Fetch report from Yandex API ─────────────────────────────────────
 
 def fetch_report(token: str) -> list[dict]:
-    log(f"Requesting Yandex report (period={DATE_PERIOD}, dims=date+domain, "
+    log(f"Requesting Yandex report (last {LOOKBACK_DAYS} days, dims=date+domain, "
         f"metrics={IMPR_FIELD},{REV_FIELD},{ECPM_FIELD})…")
     # Note: 'field' appears multiple times in the URL — requests handles a list value.
     params = [
         ("lang", "en"),
-        ("period", DATE_PERIOD),
+        ("period", (date.today() - timedelta(days=LOOKBACK_DAYS)).isoformat()),
+        ("period", date.today().isoformat()),
         ("dimension_field", "date|day"),
         ("entity_field", "domain"),
         ("field", IMPR_FIELD),
