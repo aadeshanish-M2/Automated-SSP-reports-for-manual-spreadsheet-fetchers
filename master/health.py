@@ -92,11 +92,12 @@ def check_sheet(service, label: str, sid: str, today: date | None = None) -> dic
     res = {"name": label, "sheet_id": sid, "status": "ok", "newest": None,
            "age_days": None, "missing": [], "rows": 0, "message": ""}
     try:
-        meta = service.spreadsheets().get(spreadsheetId=sid, fields="sheets.properties.title").execute()
-        tab = meta["sheets"][0]["properties"]["title"]
+        # A range with no tab name reads the first tab (where every sync writes),
+        # so one call per sheet. num_retries backs off on 429 rate limits / 5xx,
+        # which otherwise show up as false "could not read" errors.
         vals = service.spreadsheets().values().get(
-            spreadsheetId=sid, range=f"'{tab}'!A:B", valueRenderOption="UNFORMATTED_VALUE",
-        ).execute().get("values", [])
+            spreadsheetId=sid, range="A:B", valueRenderOption="UNFORMATTED_VALUE",
+        ).execute(num_retries=5).get("values", [])
     except Exception as e:
         res.update(status="error", message=f"could not read sheet: {str(e)[:120]}")
         return res
